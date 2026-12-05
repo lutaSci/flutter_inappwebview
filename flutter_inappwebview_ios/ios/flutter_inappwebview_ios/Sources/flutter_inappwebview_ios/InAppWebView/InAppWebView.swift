@@ -29,6 +29,7 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     var findInteractionController: FindInteractionController?
     var webMessageChannels: [String: WebMessageChannel] = [:]
     var webMessageListeners: [WebMessageListener] = []
+    private var fileDownload: AnyObject?
     var currentOriginalUrl: URL?
     var inFullscreen = false
     var preventGestureDelay = false
@@ -1956,7 +1957,33 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
     }
     
     @available(iOS 14.5, *)
+    private func receiveFileDownload(_ download: WKDownload) {
+        guard fileDownload == nil, let id = id, let registrar = plugin?.registrar else {
+            download.cancel(nil)
+            return
+        }
+        let channel = FlutterMethodChannel(name: "luta/web-download/\(id)",
+                                           binaryMessenger: registrar.messenger())
+        fileDownload = WebViewFileDownload(download: download, channel: channel) { [weak self] in
+            self?.fileDownload = nil
+        }
+    }
+
+    @available(iOS 14.5, *)
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        if settings?.useOnNavigationResponse == true && settings?.useOnDownloadStart != true {
+            receiveFileDownload(download)
+        } else {
+            download.delegate = self
+        }
+    }
+
+    @available(iOS 14.5, *)
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        if settings?.useOnNavigationResponse == true && settings?.useOnDownloadStart != true {
+            receiveFileDownload(download)
+            return
+        }
         let response = navigationResponse.response
         if let url = response.url, let useOnDownloadStart = settings?.useOnDownloadStart, useOnDownloadStart {
             let downloadStartRequest = DownloadStartRequest(url: url.absoluteString,
@@ -3550,6 +3577,9 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
     }
     
     public func dispose() {
+        if #available(iOS 14.5, *) {
+            (fileDownload as? WebViewFileDownload)?.cancel()
+        }
         channelDelegate?.dispose()
         channelDelegate = nil
         runWindowBeforeCreatedCallbacks()
