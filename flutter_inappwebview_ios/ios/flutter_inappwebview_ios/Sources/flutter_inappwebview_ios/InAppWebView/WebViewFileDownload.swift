@@ -7,6 +7,8 @@ import Foundation
 /// Only a per-view Flutter channel can accept a transfer. Page scripts cannot.
 @available(iOS 14.5, *)
 final class WebViewFileDownload: NSObject, WKDownloadDelegate {
+    private static var activeDownloads: [UUID: WebViewFileDownload] = [:]
+    private let id = UUID()
     private static let maximumBytes: Int64 = 50 * 1024 * 1024
     private let channel: FlutterMethodChannel
     private let download: WKDownload
@@ -23,17 +25,31 @@ final class WebViewFileDownload: NSObject, WKDownloadDelegate {
         self.channel = channel
         self.finished = finished
         super.init()
+        Self.activeDownloads[id] = self
         download.delegate = self
+        channel.setMethodCallHandler { [weak self] call, result in
+            guard call.method == "cancel" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            self?.cancel()
+            result(nil)
+        }
         monitor = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.checkProgress()
         }
     }
 
     private func checkProgress() {
+        guard active else { return }
         let count = download.progress.completedUnitCount
         if count != received {
             received = count
             lastProgress = Date()
+            channel.invokeMethod("progress", arguments: [
+                "received": count,
+                "total": download.progress.totalUnitCount
+            ])
         }
         if count > Self.maximumBytes || Date().timeIntervalSince(lastProgress) > 60 {
             cancel()
@@ -44,6 +60,7 @@ final class WebViewFileDownload: NSObject, WKDownloadDelegate {
                   suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let details: [String: Any] = [
             "url": response.url?.absoluteString ?? "",
+            "requestUrl": download.originalRequest?.url?.absoluteString ?? response.url?.absoluteString ?? "",
             "mimeType": response.mimeType ?? "",
             "filename": suggestedFilename,
             "length": response.expectedContentLength
@@ -89,6 +106,8 @@ final class WebViewFileDownload: NSObject, WKDownloadDelegate {
         active = false
         monitor?.invalidate()
         download.delegate = nil
+        channel.setMethodCallHandler(nil)
+        Self.activeDownloads.removeValue(forKey: id)
         finished()
     }
 }

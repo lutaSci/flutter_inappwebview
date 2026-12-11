@@ -3577,9 +3577,9 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
     }
     
     public func dispose() {
-        if #available(iOS 14.5, *) {
-            (fileDownload as? WebViewFileDownload)?.cancel()
-        }
+        // Accepted downloads are retained by the app-level transfer registry.
+        // Closing their source view must not cancel the authenticated request.
+        fileDownload = nil
         channelDelegate?.dispose()
         channelDelegate = nil
         runWindowBeforeCreatedCallbacks()
